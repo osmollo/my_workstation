@@ -39,6 +39,38 @@
     - ohmybash
     - ohmyzsh
 
+- name: "prepare WSL for VPN"
+  when: is_wsl
+  tags:
+    - wsl_cas
+    - wsl_certs
+  block:
+    - name: "create %USERPROFILE%/.wslconfig"
+      copy:
+        content: |
+          [wsl2]
+          networkingMode=mirrored
+          dnsTunneling=true
+        dest: /mnt/c/Users/osmol/.wslconfig
+        owner: "{{ ansible_user }}"
+        group: "{{ ansible_user }}"
+
+    - name: "get certificates to install"
+      find:
+        paths: /mnt/c/Users/osmol/Documents/MEGA/verisure/certs
+        file_type: file
+      register: find_response
+
+    - name: "copy certs to '/etc/pki/ca-trust/source/anchors'"
+      become: true
+      vars:
+        id_query: "[].path"
+      copy:
+        src: "{{ item }}"
+        dest: "{{ cert_dir }}/{{ item | basename }}"
+        remote_src: true
+      loop: "{{ find_response.files | default([]) | json_query(id_query) }}"
+      notify: "update ca store"
 
 - name: "[1PASSWORD] Native Linux agent configuration file"
   when: not is_wsl

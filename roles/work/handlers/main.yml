@@ -1,0 +1,5 @@
+---
+
+- name: "update ca store"
+  become: true
+  ansible.builtin.command: "{{ cert_update_cmd }}"
