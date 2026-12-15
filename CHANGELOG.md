@@ -47,6 +47,7 @@
   - Fix certificado Artifactory
   - Fix ssh_config para WSL
   - Alias `ssh`, `ssh-add` y `scp` para **wsl**
+  - Nuevas variables de entorno en `~/.environment`
 
 ## VERSIONES ANTERIORES
 
