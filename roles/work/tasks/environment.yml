@@ -51,9 +51,38 @@
           [wsl2]
           networkingMode=mirrored
           dnsTunneling=true
+          firewall=false
         dest: /mnt/c/Users/osmol/.wslconfig
         owner: "{{ ansible_user }}"
         group: "{{ ansible_user }}"
+
+    # In mirrored mode, traffic to 127.0.0.1 goes through 'loopback0'. If firewalld leaves it in the
+    # 'public' zone, VS Code on Windows cannot reach its server inside WSL (resolveAuthority waiting...).
+    # NetworkManager must not manage it either: otherwise it moves it back to the default zone at every boot.
+    - name: "NetworkManager must not manage 'loopback0'"
+      become: true
+      copy:
+        content: |
+          [keyfile]
+          unmanaged-devices=interface-name:loopback0
+        dest: /etc/NetworkManager/conf.d/99-wsl-unmanaged-loopback0.conf
+        owner: root
+        group: root
+        mode: "0644"
+      notify: "reload NetworkManager"
+
+    - name: "get services"
+      service_facts:
+
+    - name: "add 'loopback0' to the firewalld 'trusted' zone"
+      become: true
+      when: ansible_facts.services['firewalld.service'] is defined
+      ansible.posix.firewalld:
+        zone: trusted
+        interface: loopback0
+        permanent: true
+        immediate: true
+        state: enabled
 
     - name: "get certificates to install"
       find:

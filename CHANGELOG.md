@@ -49,6 +49,7 @@
   - Alias `ssh`, `ssh-add` y `scp` para **wsl**
   - Nuevas variables de entorno en `~/.environment`
   - Instalación de CAs para VPN
+  - **WSL**: `loopback0` en la zona `trusted` de **firewalld** y sin gestionar por **NetworkManager** para que **VS Code** conecte con la VPN activa
 
 ## VERSIONES ANTERIORES
 
