@@ -25,25 +25,138 @@
     - ssh_config
     - config_files
 
-- name: "create 1Password agent configuration file"
-  blockinfile:
-    content: |
-      [[ssh-keys]]
-      item = "securitas ed25519"
-      vault = "Trabajo"
-
-      [[ssh-keys]]
-      item = "nagios"
-      vault = "Trabajo"
-    path: "{{ ansible_user_dir }}/.config/1Password/ssh/agent.toml"
+- name: "configure envvars"
+  lineinfile:
+    path: "{{ ansible_user_dir }}/.environment"
+    line: "export {{ item.name }}={{ item.value }}"
     owner: "{{ ansible_user }}"
     group: "{{ ansible_user }}"
     mode: 0600
+  loop: "{{ environment_variables }}"
+  tags:
+    - config_files
+    - bash_config
+    - ohmybash
+    - ohmyzsh
 
-- block:
+- name: "prepare WSL for VPN"
+  when: is_wsl
+  tags:
+    - wsl_cas
+    - wsl_certs
+  block:
+    - name: "create %USERPROFILE%/.wslconfig"
+      copy:
+        content: |
+          [wsl2]
+          networkingMode=mirrored
+          dnsTunneling=true
+          firewall=false
+        dest: /mnt/c/Users/osmol/.wslconfig
+        owner: "{{ ansible_user }}"
+        group: "{{ ansible_user }}"
+
+    # In mirrored mode, traffic to 127.0.0.1 goes through 'loopback0'. If firewalld leaves it in the
+    # 'public' zone, VS Code on Windows cannot reach its server inside WSL (resolveAuthority waiting...).
+    # NetworkManager must not manage it either: otherwise it moves it back to the default zone at every boot.
+    - name: "NetworkManager must not manage 'loopback0'"
+      become: true
+      copy:
+        content: |
+          [keyfile]
+          unmanaged-devices=interface-name:loopback0
+        dest: /etc/NetworkManager/conf.d/99-wsl-unmanaged-loopback0.conf
+        owner: root
+        group: root
+        mode: "0644"
+      notify: "reload NetworkManager"
+
+    - name: "get services"
+      service_facts:
+
+    - name: "add 'loopback0' to the firewalld 'trusted' zone"
+      become: true
+      when: ansible_facts.services['firewalld.service'] is defined
+      ansible.posix.firewalld:
+        zone: trusted
+        interface: loopback0
+        permanent: true
+        immediate: true
+        state: enabled
+
+    - name: "get certificates to install"
+      find:
+        paths: /mnt/c/Users/osmol/Documents/MEGA/verisure/certs
+        file_type: file
+      register: find_response
+
+    - name: "copy certs to '/etc/pki/ca-trust/source/anchors'"
+      become: true
+      vars:
+        id_query: "[].path"
+      copy:
+        src: "{{ item }}"
+        dest: "{{ cert_dir }}/{{ item | basename }}"
+        remote_src: true
+      loop: "{{ find_response.files | default([]) | json_query(id_query) }}"
+      notify: "update ca store"
+
+- name: "[1PASSWORD] Native Linux agent configuration file"
+  when: not is_wsl
+  block:
+    - name: "create 1Password agent configuration file"
+      blockinfile:
+        content: &op_agent_keys |
+          [[ssh-keys]]
+          item = "securitas ed25519"
+          vault = "Trabajo"
+
+          [[ssh-keys]]
+          item = "nagios"
+          vault = "Trabajo"
+        path: "{{ ansible_user_dir }}/.config/1Password/ssh/agent.toml"
+        owner: "{{ ansible_user }}"
+        group: "{{ ansible_user }}"
+        mode: "0600"
+
+- name: "[1PASSWORD] WSL: agent configuration file on Windows side"
+  when: is_wsl
+  block:
+    - name: "[ENVIRONMENT] get Windows 1Password agent.toml path"
+      shell: >-
+        wslpath -u "$(cmd.exe /c 'echo %LOCALAPPDATA%' 2>/dev/null | tr -d '\r')/1Password/config/ssh/agent.toml"
+      args:
+        chdir: /mnt/c
+      register: op_agent_toml
+      changed_when: false
+
+    - name: "[ENVIRONMENT] create 1Password agent configuration file (Windows)"
+      blockinfile:
+        content: |
+          [[ssh-keys]]
+          vault = "Private"
+
+          [[ssh-keys]]
+          item = "securitas ed25519"
+          vault = "Trabajo"
+
+          [[ssh-keys]]
+          item = "nagios"
+          vault = "Trabajo"
+        path: "{{ op_agent_toml.stdout }}"
+        create: true
+
+    - name: "[ENVIRONMENT] Create links from Windows MegaSync"
+      file:
+        src: "/mnt/c/Users/osmol/Documents/MEGA/verisure/kubeconfig"
+        dest: "{{ ansible_user_dir }}/kubeconfig"
+        state: link
+
+- when: not is_wsl
+  block:
     - name: "[ENVIRONMENT] Wait until MEGASYNC files exist"
       wait_for:
-        path: "{{ megasync_dir }}/securitas/kubeconfig"
+        path: "{{ megasync_dir }}/verisure/kubeconfig"
         timeout: "{{ wait_megasync_sync }}"
 
     - name: "[ENVIRONMENT] Create links from MEGASYNC"
